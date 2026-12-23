@@ -2,7 +2,7 @@
 
 DOC_CSS = """*{box-sizing:border-box;}
 body{margin:0;background:#e9e9e9;color:#111;}
-.doc{width:calc(100% - 32px);max-width:1400px;margin:24px auto;padding:48px 56px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15);font-family:"Songti SC","SimSun","STSong","Noto Serif CJK SC","Source Han Serif SC","PingFang SC","Microsoft YaHei",serif;font-size:16px;line-height:1.75;word-break:break-word;overflow-wrap:anywhere;}
+.doc{width:calc(100% - 32px);max-width:1100px;margin:24px auto;padding:48px 56px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.15);font-family:"Songti SC","SimSun","STSong","Noto Serif CJK SC","Source Han Serif SC","PingFang SC","Microsoft YaHei",serif;font-size:16px;line-height:1.75;word-break:break-word;overflow-wrap:anywhere;}
 .doc h1,.doc h2,.doc h3,.doc h4,.doc h5,.doc h6{font-weight:700;line-height:1.4;margin:1.1em 0 .55em;}
 .doc h1{font-size:28px;text-align:center;margin-top:0;}
 .doc h2{font-size:22px;}
