@@ -11,8 +11,9 @@
    没有任何可见文字时才裁剪表格图调用官方 VLM；原生成功且有单元格几何时把表内
    ``image``/``chart`` 图片插回对应 ``<td>``；VLM 仍失败时该页回退官方 OCR；
 5. 公式块裁剪后调用官方 VLM 公式提示；失败保留公式图片，不阻断整页；
-6. ``image``/``chart`` 直接裁剪页面图像（chart 不调用 VLM）；V4 标签集无 ``seal``，
-   原生路径不自动隐藏印章；
+6. ``image``/``chart`` 直接裁剪页面图像（chart 不调用 VLM）；版面模型输出的
+   ``seal``（以及 ``header_image``/``footer_image``）按图片块处理，不从框内提取
+   原生文本，避免印章框与表格重叠时重复抽取表格文字；
 7. 用官方 ``PaddleOCRVLBlock``/``PaddleOCRVLResult`` 组装逐页结果，交给官方
    ``Engine.restructure`` 做标题分级/跨页表合并/拼接与 Markdown 渲染。
 
@@ -80,7 +81,8 @@ NATIVE_TEXT_LABELS = {
     "table_title",
     "caption",
 }
-# PP-DocLayoutV4 无 seal 标签；image/chart 按 MinerU 口径裁剪页面图像。
+# image/chart 按 MinerU 口径裁剪页面图像；seal/header_image/footer_image 也按图片块处理，
+# 但不参与表格图片回填（避免印章框内文字被误当成正文，或把印章插入表格单元格）。
 IMAGE_LABELS = {"image", "chart"}
 NATIVE_TEXT_COVERAGE_MIN = 0.6
 DEFAULT_CHUNK_PAGES = 16
@@ -1285,7 +1287,7 @@ def _build_native_page(
             if content:
                 blocks.append(block_cls(label=_text_block_label(label), bbox=bbox, content=content))
                 covered_chars += count_bbox_chars(bbox)
-        elif label in IMAGE_LABELS:
+        elif label in IMAGE_LABELS or label in _OFFICIAL_IMAGE_LABELS:
             if box_index in consumed_image_indices:
                 continue
             block = _make_image_block(
