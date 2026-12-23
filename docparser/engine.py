@@ -13,7 +13,7 @@ from __future__ import annotations
 import importlib
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -433,6 +433,17 @@ class Engine:
             pipeline = self._ensure_pipeline()
             try:
                 return list(pipeline.predict(str(path), use_layout_detection=True))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"PaddleOCR-VL 推理失败（服务 {self._server_url}）: {exc}"
+                ) from exc
+
+    def recognize_iter(self, path: str | Path) -> Iterator[Any]:
+        """逐页流式产出官方管线结果，供服务进度日志使用。"""
+        with self._lock:
+            pipeline = self._ensure_pipeline()
+            try:
+                yield from pipeline.predict_iter(str(path), use_layout_detection=True)
             except Exception as exc:
                 raise RuntimeError(
                     f"PaddleOCR-VL 推理失败（服务 {self._server_url}）: {exc}"

@@ -158,6 +158,15 @@ def convert_pdf_native(*args: Any, **kwargs: Any) -> MarkdownResult:
     return _impl(*args, **kwargs)
 
 
+def _recognize_pages(engine: Any, path: str) -> Any:
+    """优先使用逐页流式接口，兼容只提供 recognize 的旧引擎/测试替身。"""
+    recognize_iter = getattr(engine, "recognize_iter", None)
+    if callable(recognize_iter):
+        yield from recognize_iter(path)
+        return
+    yield from engine.recognize(path)
+
+
 def convert_ocr(
     data: bytes,
     *,
@@ -172,7 +181,7 @@ def convert_ocr(
     """图片/PDF bytes → 官方 PaddleOCR-VL → MarkdownResult。
 
     默认隐藏官方版面标签为 seal 的印章图片块；extract_seals=True 时保留提取的印章。
-    提供 ``progress_cb`` 且输入为 PDF 时按 ``chunk_pages`` 分块识别并回调
+    提供 ``progress_cb`` 且输入为 PDF 时按 ``chunk_pages`` 分块识别，逐页回调
     ``("ocr", done, total)``，汇总全部页后统一重组；否则保持单次识别行为。
     """
     suffix = suffix.lower()
@@ -194,19 +203,20 @@ def convert_ocr(
                 end = min(start + chunk_pages, total)
                 chunk_path = tmp_dir / f"input_{start}_{end}{suffix}"
                 chunk_path.write_bytes(_extract_pdf_pages(data, start, end))
-                chunk_pages_result = engine.recognize(str(chunk_path))
-                if not chunk_pages_result:
-                    raise RuntimeError(f"OCR 未返回任何页面结果（页 {start + 1}-{end}）")
                 expected_pages = end - start
-                if len(chunk_pages_result) != expected_pages:
-                    raise RuntimeError(
-                        f"OCR 返回页数不一致（页 {start + 1}-{end}："
-                        f"期望 {expected_pages}，实际 {len(chunk_pages_result)}）"
-                    )
-                for offset, page_result in enumerate(chunk_pages_result):
+                chunk_count = 0
+                for offset, page_result in enumerate(_recognize_pages(engine, str(chunk_path))):
                     _normalize_page_index(page_result, start + offset)
                     pages.append(page_result)
-                progress_cb("ocr", len(pages), total)
+                    chunk_count += 1
+                    progress_cb("ocr", len(pages), total)
+                if chunk_count == 0:
+                    raise RuntimeError(f"OCR 未返回任何页面结果（页 {start + 1}-{end}）")
+                if chunk_count != expected_pages:
+                    raise RuntimeError(
+                        f"OCR 返回页数不一致（页 {start + 1}-{end}："
+                        f"期望 {expected_pages}，实际 {chunk_count}）"
+                    )
             if not pages:
                 raise RuntimeError("OCR 未返回任何页面结果")
             _raise_if_cancelled(cancel_check)
@@ -221,6 +231,8 @@ def convert_ocr(
             _raise_if_cancelled(cancel_check)
             restructured = engine.restructure(pages)
             page_count = len(pages)
+            if progress_cb is not None and pages:
+                progress_cb("ocr", len(pages), len(pages))
     if not restructured:
         raise RuntimeError("OCR 多页重组未返回结果")
     info = restructured[0].markdown

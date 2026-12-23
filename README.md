@@ -55,9 +55,9 @@ python -c "import paddle; print(paddle.__version__, paddle.device.is_compiled_wi
 
 | 配置值 | 行为 |
 |---|---|
-| 留空或未设置（默认） | 使用 CPU，并在每个进程首次解析设备时输出一次提醒；服务每个 worker 各提醒一次 |
-| `cpu` | 明确使用 CPU，不输出提醒 |
-| `gpu:0`（或 `gpu:N`） | 在指定 GPU 上加载本地模型；设备或驱动不可用时预热/初始化失败并报错，不静默回退 CPU |
+| 留空或未设置（默认） | 使用 CPU；服务启动时输出一次提醒，worker 不重复；库调用每个进程首次解析设备时提醒一次 |
+| `cpu` | 明确使用 CPU；服务启动时输出一条设备提示（INFO） |
+| `gpu:0`（或 `gpu:N`） | 在指定 GPU 上加载本地模型；服务启动时输出所用 GPU 提示（INFO）；设备或驱动不可用时预热/初始化失败并报错，不静默回退 CPU |
 
 - 每个 worker 只加载一份 `PP-DocLayoutV4` 版面模型，原生 PDF 路径与 PaddleOCR-VL 管线
   共用这一份实例；预热失败时服务拒绝启动。
@@ -66,8 +66,8 @@ python -c "import paddle; print(paddle.__version__, paddle.device.is_compiled_wi
   `VL2DOC_ENGINE__DEVICE` 影响；只有本机的版面检测使用该设备。
 - `VL2DOC_OCR__BACKEND=native` 时 PaddleOCR-VL 也在本地执行，VL 模型同样跟随
   `VL2DOC_ENGINE__DEVICE`，需要本机有足够的 GPU 显存。
-- macOS 只支持 CPU：不配置设备时默认 CPU 并提醒，显式 `cpu` 无提醒，`gpu:0` 会预热
-  失败；不支持 MPS/Metal。
+- macOS 只支持 CPU：不配置设备时默认 CPU 并提醒，显式 `cpu` 在服务启动时输出设备
+  提示，`gpu:0` 会预热失败；不支持 MPS/Metal。
 - 仓库 `.env` 的默认 OCR 后端是面向 macOS MLX 的 `mlx-vlm-server`。Ubuntu 及非 macOS
   部署应在 `.env.local` 中改为实际使用的远端后端（如 `vllm-server`、`sglang-server`、
   `fastdeploy-server`、`llama-cpp-server`）或 `native`，不要沿用 `mlx-vlm-server`。
@@ -93,6 +93,7 @@ VL2DOC_SERVICE__PORT=8000
 VL2DOC_SERVICE__MAX_UPLOAD_MB=256
 VL2DOC_SERVICE__MAX_CONCURRENT_REQUESTS=2
 VL2DOC_SERVICE__API_KEY=
+VL2DOC_SERVICE__VERBOSE_LOGS=false
 
 VL2DOC_OCR__SERVER_URL=http://127.0.0.1:1234
 VL2DOC_OCR__MODEL_NAME=
@@ -115,6 +116,7 @@ VL2DOC_ENGINE__DEVICE=
 | `VL2DOC_SERVICE__MAX_UPLOAD_MB` | `256` | 上传大小上限，单位 MiB；必须 >= 1 |
 | `VL2DOC_SERVICE__MAX_CONCURRENT_REQUESTS` | `2` | 同时转换数和 worker 进程数；必须 >= 1 |
 | `VL2DOC_SERVICE__API_KEY` | 空 | 留空关闭鉴权；设置后保护 `/api/v1/*`，可用 Bearer 或 `X-API-Key` |
+| `VL2DOC_SERVICE__VERBOSE_LOGS` | `false` | 是否输出 Paddle/PaddleX 详细日志；默认保留模型创建、设备提示和解析进度，隐藏模型缓存等噪声 |
 
 `VL2DOC_OCR__*`：
 
@@ -238,6 +240,13 @@ python -m docparser.service
 创建第二份模型或完整管线。`max_concurrent_requests` 同时控制并发槽位和 worker 数量，
 默认 2。每个 worker 各占一份模型；GPU 部署时显存占用随 worker 数增加，显存不足时设为
 `1`。多个 worker 共用 `VL2DOC_ENGINE__DEVICE` 指定的 GPU，项目不做自动多卡分配。
+
+服务控制台默认保留 Uvicorn 日志、项目 WARNING/ERROR、PaddleX 的 `Creating model`
+提示以及一条本地模型设备提示（CPU 默认提醒或显式 CPU/GPU 提示）。PaddleX 模型缓存、
+glog 的 `TransDataType`、`No ccache found` 等第三方噪声默认隐藏；设置
+`VL2DOC_SERVICE__VERBOSE_LOGS=true` 可恢复详细日志。解析 PDF 时，交互式终端使用
+`tqdm` 显示单行页级进度条；非 TTY 环境只输出开始和完成摘要，不再逐页刷日志。
+该进度只写服务控制台，不新增 HTTP 进度查询接口。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

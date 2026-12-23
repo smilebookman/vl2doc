@@ -21,6 +21,7 @@ class ServiceConfig(BaseModel):
     max_upload_mb: int = Field(default=256, ge=1)
     max_concurrent_requests: int = Field(default=2, ge=1)
     api_key: str | None = None
+    verbose_logs: bool = False
 
 
 class OcrConfig(BaseModel):

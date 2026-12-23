@@ -26,7 +26,7 @@
 - PDF 原生路径按 MinerU high 风格实现：PP-DocLayoutV4 全页版面 + DocVortex 0.9.0 原生 PDF 文本/表格恢复 + 1234 VLM 公式/复杂表兜底；DocVortex 只使用 PDF 原语，不使用其完整 `PdfModel`/渲染 worker；环境固定 `numpy<2.4` 以保持 PaddleX 兼容。
 - FastAPI 同步转换服务位于 `docparser/service/`，无状态、纯同步实现，接口前缀 `/api/v1`；同步入口 `POST /api/v1/convert` 直接返回原始 HTML/Markdown 字符串，不创建任务数据库、任务队列、TTL 或结果文件；转换由服务侧固定数量的独立 worker 进程池执行（默认 `max_concurrent_requests=2`，每个 worker 只有一份在原生 PDF 与 PaddleOCR-VL 之间共享的版面模型，PaddleOCR-VL 管线懒加载，父进程不预热）；`VL2DOC_SERVICE__API_KEY` 鉴权仅作用于 `/api/v1/*`，`/`、`/healthz`、`/readyz` 保持开放。
 - 根目录 `.env` 是库、服务和验证脚本共用的默认配置，`.env.local` 是本机覆盖文件且被 `.gitignore` 忽略；配置由 `pydantic-settings` 加载，优先级为初始化参数 > 系统环境变量 > `.env.local` > `.env` > 模型默认值。变量使用 `VL2DOC_` 前缀和 `__` 分组，例如 `VL2DOC_SERVICE__HOST`、`VL2DOC_OCR__SERVER_URL`、`VL2DOC_ENGINE__TABLE_MERGE`；字段由 pydantic 模型校验，不写自定义 TOML/.env 解析器。FastAPI 的 `/` 提供同源静态上传前端（`docparser/service/static/index.html`），只上传并预览 HTML（写入沙箱 iframe 的 `srcdoc`），不提供下载按钮、不使用 Blob/object URL/`download` 属性、不轮询任务接口。
-- PDF 原生路径的版面模型预热约定：`docparser.converters.pdf_native.warm_up_layout_model()` 负责加载并常驻 PP-DocLayoutV4，`is_layout_model_loaded()` 仅用于测试/调试查询；FastAPI 服务在启动阶段为每个 worker 子进程各自预热版面模型，预热失败拒绝启动；每个 worker 只有一份 PP-DocLayoutV4，由原生 PDF 与 PaddleOCR-VL 共用，`restructure()` 使用无模型多页重组管线、不创建完整管线或第二份模型；PaddleOCR-VL 管线在各 worker 首次 OCR 请求时创建；`VL2DOC_ENGINE__DEVICE` 未指定时本地模型使用 CPU 并在每个进程提醒一次，显式 GPU 才启用 GPU、不可用时报错，远端 OCR 不受本地设备配置影响、`native` 后端本地 VL 跟随该设备；父进程不加载版面模型，`/readyz` 以 worker 池就绪状态与 OCR 服务发现（包含 API Key）为准。PP-DocLayoutV4 可能输出 `seal` 标签；PDF 原生路径将 `seal`/`header_image`/`footer_image` 按图片块处理，不从印章框内重复抽取表格文字，`seal` 与 OCR 路径一样受 `extract_seals` 控制（默认隐藏、`True` 时保留）。
+- PDF 原生路径的版面模型预热约定：`docparser.converters.pdf_native.warm_up_layout_model()` 负责加载并常驻 PP-DocLayoutV4，`is_layout_model_loaded()` 仅用于测试/调试查询；FastAPI 服务在启动阶段为每个 worker 子进程各自预热版面模型，预热失败拒绝启动；每个 worker 只有一份 PP-DocLayoutV4，由原生 PDF 与 PaddleOCR-VL 共用，`restructure()` 使用无模型多页重组管线、不创建完整管线或第二份模型；PaddleOCR-VL 管线在各 worker 首次 OCR 请求时创建；`VL2DOC_ENGINE__DEVICE` 未指定时本地模型使用 CPU（库调用每进程提醒一次，服务启动时提醒一次），显式 GPU 才启用 GPU、不可用时报错，远端 OCR 不受本地设备配置影响、`native` 后端本地 VL 跟随该设备；父进程不加载版面模型，`/readyz` 以 worker 池就绪状态与 OCR 服务发现（包含 API Key）为准。PP-DocLayoutV4 可能输出 `seal` 标签；PDF 原生路径将 `seal`/`header_image`/`footer_image` 按图片块处理，不从印章框内重复抽取表格文字，`seal` 与 OCR 路径一样受 `extract_seals` 控制（默认隐藏、`True` 时保留）。
 - 运行时数据与验证产物约定：同步服务不创建 `var/`、`uploads/`、`results/`、`jobs.db` 等任务运行目录或文件（已有历史目录保留、不自动删除）；端到端报告 `tests/validation_reports/` 不提交到版本库；仓库不附带真实样例基线，`tests/run_validation.py --save-baseline` 只用于本地或公开合成样本，覆盖已有基线需显式传 `--overwrite-baseline`。
 - 上述约定涉及的默认值、接口与配置变更，实施时同步更新 README、设计规格与验证脚本。
 
@@ -47,8 +47,14 @@
 
 ## 第六条：本地模型设备与模型生命周期
 
-- `VL2DOC_ENGINE__DEVICE` 只影响本机的 Paddle 模型：未配置、为空或只含空白时使用 CPU，并在每个进程首次解析设备时提醒一次（日志包含 `VL2DOC_ENGINE__DEVICE` 与 GPU 示例）；显式 `cpu` 无提醒；只有显式配置 `gpu:0` 之类的值才启用 GPU，此时设备不可用会抛错并中止预热/初始化，不静默回退 CPU；不支持 macOS MPS/Metal。
+- `VL2DOC_ENGINE__DEVICE` 只影响本机的 Paddle 模型：未配置、为空或只含空白时使用 CPU；库调用在每个进程首次解析设备时提醒一次，服务则由主进程启动时输出一次默认 CPU 提醒、worker 不重复；显式 `cpu` 不再输出运行时提醒，服务启动时输出一条 INFO 设备提示，显式 GPU 同样在服务启动时输出 INFO 设备提示；只有显式配置 `gpu:0` 之类的值才启用 GPU，此时设备不可用会抛错并中止预热/初始化，不静默回退 CPU；不支持 macOS MPS/Metal。
 - 每个 worker 进程只加载一份 `PP-DocLayoutV4`，由原生 PDF 路径与 PaddleOCR-VL 管线（`_bind_shared_layout_model()`）共用，父进程不加载模型；`warm_up_layout_model()` 是唯一预热入口，`is_layout_model_loaded()` 只读查询，模型在进程生命周期内常驻、不卸载。
 - `PaddleOCRVL` 管线懒加载；`restructure()` 使用 `_create_restructure_pipeline()` 的无模型多页重组管线，不创建完整 OCR 管线或第二份版面模型。
 - 远端 OCR（`vllm-server`、`sglang-server`、`fastdeploy-server`、`mlx-vlm-server`、`llama-cpp-server`）的识别在远端服务执行，不受 `VL2DOC_ENGINE__DEVICE` 影响；`VL2DOC_OCR__BACKEND=native` 时本地 VL 跟随该设备。仓库 `.env` 的默认后端是 macOS 的 `mlx-vlm-server`，Ubuntu 等部署应在 `.env.local` 覆盖为实际使用的远端后端或 `native`。
 - 每个 worker 各占一份模型，worker 数（`max_concurrent_requests`）增加时内存/显存随之增长；GPU 显存不足时设为 `1`，多个 worker 共用配置指定的 GPU，项目不做自动多卡分配。
+
+## 第七条：服务控制台日志与解析进度
+
+- `python -m docparser.service` 默认配置控制台日志：保留 Uvicorn 日志、项目 WARNING/ERROR、PaddleX 的 `Creating model` 提示、一条本地模型设备提示，以及 PDF 解析的逐页进度；隐藏 `Model files already exist`、Paddle C++ glog `TransDataType`、`No ccache found`、`min_pixels`/`max_pixels` 等第三方噪声。库调用不修改全局 logging/warnings。
+- `VL2DOC_SERVICE__VERBOSE_LOGS=true` 恢复项目 INFO 与 Paddle/PaddleX 详细日志；默认 `false`。
+- 解析进度只在控制台输出：交互式终端由 worker 使用 `tqdm` 显示单行页级进度条；非 TTY 环境只输出开始和完成摘要，不逐页打印；不新增任务状态、进度查询或轮询接口；OCR 路径保留分块识别，按返回的逐页结果回调进度。
