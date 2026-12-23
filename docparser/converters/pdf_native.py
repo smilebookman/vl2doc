@@ -198,6 +198,35 @@ def _get_layout_model() -> Any:
     return model
 
 
+def detect_image_layout(image: Image.Image) -> list[dict[str, Any]]:
+    """对单张图片执行 PP-DocLayoutV4，返回 label/score/coordinate 列表。
+
+    供 Word 内嵌图片等非 PDF 页面复用同一套版面模型；调用方负责决定
+    ``table`` 区域如何裁剪和识别，普通 ``image``/``chart`` 区域仍保留原图。
+    """
+    import numpy as np
+
+    layout_model = warm_up_layout_model()
+    array = np.ascontiguousarray(np.asarray(image.convert("RGB"))[:, :, ::-1])
+    with _LAYOUT_INFER_LOCK:
+        results = list(layout_model.predict([array]))
+    if not results:
+        return []
+    detected: list[dict[str, Any]] = []
+    for raw_box in _layout_boxes(results[0]):
+        label = _box_field(raw_box, "label")
+        if not isinstance(label, str):
+            continue
+        detected.append(
+            {
+                "label": label,
+                "score": _box_field(raw_box, "score"),
+                "coordinate": _box_field(raw_box, "coordinate"),
+            }
+        )
+    return detected
+
+
 # ---------------------------------------------------------------------------
 # 渲染与 pypdfium2 回退字符框
 # ---------------------------------------------------------------------------

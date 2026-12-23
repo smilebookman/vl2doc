@@ -24,6 +24,7 @@
 - 跨页表格合并使用 `docparser/postprocess/table_merge.py` 的规则（参考 MinerU/DocVortex）；PDF 与 Word 复用同一套规则；默认不启用 LLM cell-merge。
 - PDF 跨页表格合并对齐 DocVortex 官方判定：按 caption/footnote、宽度容差和行列结构判断，不因续表首行“像表头”而拒绝；只有 Word 相邻表路径保留严格的表头一致性保护。
 - PDF 原生路径按 MinerU high 风格实现：PP-DocLayoutV4 全页版面 + DocVortex 0.9.0 原生 PDF 文本/表格恢复 + 1234 VLM 公式/复杂表兜底；DocVortex 只使用 PDF 原语，不使用其完整 `PdfModel`/渲染 worker；环境固定 `numpy<2.4` 以保持 PaddleX 兼容。
+- Word 原生路径为内嵌图片增加单图版面预判：复用 PP-DocLayoutV4，只有高置信度且表格区域面积占比达到阈值的 `table` 图片才交给完整 PaddleOCR-VL OCR 并替换原图片 Markdown；普通 `image`/`chart` 保留原图；模型/OCR 失败时保留图片，不中断 Word 解析。该路径不引入 LibreOffice，复用 DocVortex 与现有版面/OCR 组件。
 - FastAPI 同步转换服务位于 `docparser/service/`，无状态、纯同步实现，接口前缀 `/api/v1`；同步入口 `POST /api/v1/convert` 直接返回原始 HTML/Markdown 字符串，不创建任务数据库、任务队列、TTL 或结果文件；转换由服务侧固定数量的独立 worker 进程池执行（默认 `max_concurrent_requests=2`，每个 worker 只有一份在原生 PDF 与 PaddleOCR-VL 之间共享的版面模型，PaddleOCR-VL 管线懒加载，父进程不预热）；`VL2DOC_SERVICE__API_KEY` 鉴权仅作用于 `/api/v1/*`，`/`、`/healthz`、`/readyz` 保持开放。
 - 根目录 `.env` 是库、服务和验证脚本共用的默认配置，`.env.local` 是本机覆盖文件且被 `.gitignore` 忽略；配置由 `pydantic-settings` 加载，优先级为初始化参数 > 系统环境变量 > `.env.local` > `.env` > 模型默认值。变量使用 `VL2DOC_` 前缀和 `__` 分组，例如 `VL2DOC_SERVICE__HOST`、`VL2DOC_OCR__SERVER_URL`、`VL2DOC_ENGINE__TABLE_MERGE`；字段由 pydantic 模型校验，不写自定义 TOML/.env 解析器。FastAPI 的 `/` 提供同源静态上传前端（`docparser/service/static/index.html`），只上传并预览 HTML（写入沙箱 iframe 的 `srcdoc`），不提供下载按钮、不使用 Blob/object URL/`download` 属性、不轮询任务接口。
 - PDF 原生路径的版面模型预热约定：`docparser.converters.pdf_native.warm_up_layout_model()` 负责加载并常驻 PP-DocLayoutV4，`is_layout_model_loaded()` 仅用于测试/调试查询；FastAPI 服务在启动阶段为每个 worker 子进程各自预热版面模型，预热失败拒绝启动；每个 worker 只有一份 PP-DocLayoutV4，由原生 PDF 与 PaddleOCR-VL 共用，`restructure()` 使用无模型多页重组管线、不创建完整管线或第二份模型；PaddleOCR-VL 管线在各 worker 首次 OCR 请求时创建；`VL2DOC_ENGINE__DEVICE` 未指定时本地模型使用 CPU（库调用每进程提醒一次，服务启动时提醒一次），显式 GPU 才启用 GPU、不可用时报错，远端 OCR 不受本地设备配置影响、`native` 后端本地 VL 跟随该设备；父进程不加载版面模型，`/readyz` 以 worker 池就绪状态与 OCR 服务发现（包含 API Key）为准。PP-DocLayoutV4 可能输出 `seal` 标签；PDF 原生路径将 `seal`/`header_image`/`footer_image` 按图片块处理，不从印章框内重复抽取表格文字，`seal` 与 OCR 路径一样受 `extract_seals` 控制（默认隐藏、`True` 时保留）。
@@ -42,7 +43,7 @@
 ## 第五条：worker 进程池与表格/图片规则
 
 - 默认 `max_concurrent_requests=2`；服务创建同等数量的 `spawn` 独立转换 worker 进程，每个 worker 持有一份由原生 PDF 与 PaddleOCR-VL 共用的版面模型和一条懒加载的 PaddleOCR-VL 管线（OCR 管线在首次 OCR 请求时创建），父进程不加载模型；常驻内存与启动预热时间随并发数增加，GPU 部署时显存占用也随 worker 数增加，设为 `1` 时退化为单 worker。进程池未就绪或损坏时 `/readyz` 与转换请求返回 503，直到服务重启。
-- PDF 原生路径只有 `table` 块在原生恢复失败、HTML 无效或所有 `<td>`/`<th>` 去掉空白后无有效文字时，才强制走 VLM 表格识别兜底；独立 `image`/`chart` 块保留图片、不做 OCR；不修改 Word 路径。
+- PDF 原生路径只有 `table` 块在原生恢复失败、HTML 无效或所有 `<td>`/`<th>` 去掉空白后无有效文字时，才强制走 VLM 表格识别兜底；独立 `image`/`chart` 块保留图片、不做 OCR；Word 内嵌图片按第三条的单图版面预判规则处理。
 - 表格内图片按 DocVortex `NativeTableResult.cells` 的单元格几何插回对应 `<td>`，并加入 `imgs_in_doc` 随 HTML 内联为 data URI，不再追加重复的独立图片块；单元格几何不可用、映射失败或 `table` 走 VLM 兜底时保留原独立图片块，不丢图。
 
 ## 第六条：本地模型设备与模型生命周期

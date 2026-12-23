@@ -49,9 +49,20 @@ def convert_office(data: bytes, *, fmt: str) -> MarkdownResult:
         raise ValueError(f"不支持的 Office 格式: {fmt}")
     try:
         parsed = _parse_office(data, fmt)
+        replacements = {}
+        if fmt in _WORD_FORMATS:
+            from .office_images import prepare_word_table_images
+
+            replacements = prepare_word_table_images(parsed)
         artifact = _render_office_markdown(parsed)
         markdown = artifact.content.decode("utf-8")
         images = dict(artifact.assets)
+        if replacements:
+            from .office_images import replace_image_markdown
+
+            for image_path, replacement in replacements.items():
+                markdown = replace_image_markdown(markdown, image_path, replacement.markdown)
+                images.update(replacement.images)
         if fmt in _WORD_FORMATS:
             markdown = merge_adjacent_tables(markdown)
         return MarkdownResult(
