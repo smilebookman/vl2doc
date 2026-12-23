@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import re
 
+from markdown_it import MarkdownIt
+
 from ..postprocess.table_merge import (
     MAX_HEADER_ROWS,
     is_continuation_text,
@@ -18,6 +20,25 @@ _TABLE_OPEN_RE = re.compile(r"<table\b", re.IGNORECASE)
 _PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n")
 
 __all__ = ["MAX_HEADER_ROWS", "merge_adjacent_tables"]
+
+
+def _gfm_tables_to_html(markdown: str) -> str:
+    """把 Markdown 管道表转为 HTML 表，统一交给共享的表格合并规则。"""
+    if "|" not in markdown:
+        return markdown
+    parser = MarkdownIt("commonmark").enable("table")
+    tokens = parser.parse(markdown)
+    ranges = [token.map for token in tokens if token.type == "table_open" and token.map]
+    if not ranges:
+        return markdown
+    lines = markdown.splitlines(keepends=True)
+    for start, end in reversed(ranges):
+        block = "".join(lines[start:end])
+        rendered = parser.render(block).strip()
+        if not rendered:
+            continue
+        lines[start:end] = [rendered + ("\n" if end < len(lines) else "")]
+    return "".join(lines)
 
 
 def _is_merge_separator(text: str) -> bool:
@@ -56,6 +77,7 @@ def merge_adjacent_tables(markdown: str) -> str:
     """
     if not markdown:
         return markdown
+    markdown = _gfm_tables_to_html(markdown)
     matches = list(_TABLE_RE.finditer(markdown))
     if len(matches) < 2:
         return markdown

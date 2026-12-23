@@ -11,9 +11,8 @@ from typing import Any, BinaryIO
 
 from PIL import Image
 
-from .converters.legacy import convert_legacy
 from .converters.ocr import convert_ocr, convert_pdf
-from .converters.office import convert_office
+from .converters.office import OFFICE_FORMATS, convert_office
 from .converters.text import (
     convert_delimited,
     convert_html,
@@ -305,10 +304,8 @@ def _process(
                 cancel_check=cancel_check,
                 chunk_pages=chunk_pages,
             )
-        if kind in ("docx", "xlsx", "pptx"):
+        if kind in OFFICE_FORMATS:
             return convert_office(data, fmt=kind)
-        if kind in ("doc", "xls", "ppt", "rtf", "odt", "ods", "odp"):
-            return convert_legacy(data, suffix=kind)
         if kind == "txt":
             return convert_txt(data)
         if kind in ("csv", "tsv"):

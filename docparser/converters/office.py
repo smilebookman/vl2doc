@@ -1,36 +1,65 @@
-"""docx/xlsx/pptx → 官方 paddleocr.doc2md_convert → MarkdownResult。"""
+"""Office/ODF/RTF → DocVortex 原生解析与公共 Markdown renderer → MarkdownResult。"""
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from typing import Any
 
 from ..output.markdown import MarkdownResult
 from .word_tables import merge_adjacent_tables
 
+OFFICE_FORMATS = frozenset(
+    {
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "ppt",
+        "pptx",
+        "rtf",
+        "odt",
+        "ods",
+        "odp",
+    }
+)
+_WORD_FORMATS = frozenset({"doc", "docx", "rtf", "odt"})
 
-def _doc2md_convert(path: str) -> Any:
-    """延迟导入官方 doc2md_convert，便于测试 monkeypatch。"""
-    from paddleocr import doc2md_convert
 
-    return doc2md_convert(path)
+def _parse_office(data: bytes, fmt: str) -> Any:
+    """延迟导入并用 DocVortex 原生模型解析 Office/ODF/RTF。"""
+    import docvortex
+
+    return docvortex.parse(data, file_suffix=fmt)
+
+
+def _render_office_markdown(parsed: Any) -> Any:
+    """延迟导入 DocVortex 公共 API，把 Middle JSON 渲染为 Markdown。"""
+    from docvortex.api import render as render_document
+    from docvortex.render import RenderFormat
+
+    return render_document(
+        parsed.middle_json,
+        RenderFormat.MARKDOWN,
+        assets=parsed.assets,
+    )
 
 
 def convert_office(data: bytes, *, fmt: str) -> MarkdownResult:
-    """Office 文档 bytes → 官方 doc2md → MarkdownResult。"""
-    if fmt not in ("docx", "xlsx", "pptx"):
+    """Office 文档 bytes → DocVortex 原生解析与 Markdown → MarkdownResult。"""
+    if fmt not in OFFICE_FORMATS:
         raise ValueError(f"不支持的 Office 格式: {fmt}")
     try:
-        with tempfile.TemporaryDirectory(prefix="vl2doc_office_") as td:
-            src = Path(td) / f"input.{fmt}"
-            src.write_bytes(data)
-            res = _doc2md_convert(str(src))
-        markdown = str(getattr(res, "markdown", "") or "")
-        images = dict(getattr(res, "images", None) or {})
-        title = str(getattr(res, "title", "") or "")
-        if fmt == "docx":
+        parsed = _parse_office(data, fmt)
+        artifact = _render_office_markdown(parsed)
+        markdown = artifact.content.decode("utf-8")
+        images = dict(artifact.assets)
+        if fmt in _WORD_FORMATS:
             markdown = merge_adjacent_tables(markdown)
-        return MarkdownResult(markdown=markdown, images=images, title=title, source_format=fmt)
+        return MarkdownResult(
+            markdown=markdown,
+            images=images,
+            title="",
+            source_format=fmt,
+            page_count=None,
+        )
     except Exception as exc:
         raise ValueError(f"解析 {fmt} 文件失败: {exc}") from exc
