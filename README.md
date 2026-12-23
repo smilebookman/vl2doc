@@ -184,6 +184,12 @@ convert(
 图片会按 DocVortex 的单元格几何放回对应 `<td>`；几何不可用或映射失败时保留为
 表格后的独立图片，不丢图。
 
+Word（`doc`/`docx`/`rtf`/`odt`）中的内嵌图片会额外使用 PP-DocLayoutV4 做单图版面
+预判：高置信度且面积占比达到阈值的 `table` 图片会交给完整 PaddleOCR-VL OCR，并把
+原图片 Markdown 替换为识别结果；普通图片（`image`/`chart`）继续保留原图。模型或 OCR
+失败时回退保留图片，不中断 Word 解析。该路径不需要 LibreOffice，复用现有 DocVortex
+与 PP-DocLayoutV4/Engine 组件。
+
 `pdf_mode="auto"` / `"native"` 首次加载 PP-DocLayoutV4 时需要下载或从缓存读取模型；
 模型第一次调用后会在当前进程内常驻。
 
