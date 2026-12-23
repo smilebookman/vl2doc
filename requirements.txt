@@ -1,7 +1,8 @@
-# 运行时依赖（版本按当前验证环境固定；Python 3.12）
+# 运行时公共依赖（版本按当前验证环境固定；Python 3.12）
+# PaddlePaddle 不在此文件固定：CPU 环境安装 paddlepaddle==3.3.1；
+# Ubuntu NVIDIA GPU（当前验证 cu129）使用 requirements-gpu-cu129.txt。
 paddleocr==3.8.0
 paddlex[ocr,genai-client]==3.8.0
-paddlepaddle==3.3.1
 docvortex==0.9.0
 numpy>=1.24,<2.4
 pydantic-settings==2.16.4

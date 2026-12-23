@@ -8,11 +8,34 @@
 
 ## 安装
 
-创建虚拟环境后安装运行依赖：
+创建虚拟环境后安装公共依赖，再按运行环境选择 PaddlePaddle：
+
+CPU（macOS、无可用 NVIDIA GPU 的 Linux 等）：
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m pip install paddlepaddle==3.3.1
 ```
+
+Ubuntu NVIDIA GPU（当前提供并验证过的是 cu129 环境）：
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-gpu-cu129.txt
+```
+
+`requirements.txt` 只列出公共依赖，不包含 PaddlePaddle；
+`requirements-gpu-cu129.txt` 引用它并从飞桨官方 cu129 源安装
+`paddlepaddle-gpu==3.3.1`。CPU/GPU 版 PaddlePaddle 提供同一个 `paddle` 模块，同一
+环境只能安装一个；不要在已有 CPU 环境里直接叠加 GPU 包。当前只拆分实际使用过的
+`cu129`；其他 CUDA 版本请按 PaddlePaddle 官方说明调整 wheel 源。
+
+注意：PaddleOCR/PaddleX 3.8 需要 PaddlePaddle 3.x 的接口；不要安装旧的
+`paddlepaddle-gpu==2.6.2`，它缺少 `AnalysisConfig.set_optimization_level`，会导致
+PP-DocLayoutV4 预热失败。
 
 开发、测试和代码检查：
 
@@ -20,7 +43,7 @@ python -m pip install -r requirements.txt
 python -m pip install -r requirements-dev.txt
 ```
 
-`requirements.txt` 中的版本按当前验证环境固定。PaddleOCR-VL 使用远程推理时，需要
+`requirements.txt` 中的公共依赖版本按当前验证环境固定。PaddleOCR-VL 使用远程推理时，需要
 `paddlex[ocr,genai-client]`；PDF 原生路径使用 `docvortex==0.9.0` 和
 `numpy>=1.24,<2.4`。如果 DocVortex 不可用，原生 PDF 路径会回退到官方 OCR 路径；
 Office 解析则直接返回明确错误。
@@ -32,22 +55,33 @@ OCR 服务使用 OpenAI 兼容的 VL 识别接口，服务地址、模型名、�
 ### Ubuntu NVIDIA GPU
 
 本地 Paddle 模型默认在 CPU 上运行。Ubuntu 上改用 NVIDIA GPU 时，先创建 Python 3.12
-环境并安装依赖，再把 CPU 版 PaddlePaddle 替换为与目标 CUDA/驱动匹配的
-`paddlepaddle-gpu`：
+环境并安装 GPU 依赖（当前提供已验证的 cu129 环境文件）：
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
+python -m pip install -r requirements-gpu-cu129.txt
+```
+
+`requirements-gpu-cu129.txt` 安装 `paddlepaddle-gpu==3.3.1`，wheel 源为飞桨官方
+`https://www.paddlepaddle.org.cn/packages/stable/cu129/`。等价手动方式：
+
+```bash
 python -m pip install -r requirements.txt
-python -m pip uninstall -y paddlepaddle
-python -m pip install paddlepaddle-gpu
+python -m pip install paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu129/
+```
+
+如果目标机器是其他 CUDA 版本，按 PaddlePaddle 官方安装文档替换 wheel 源；不要把
+CPU 和 GPU 版 PaddlePaddle 装在同一个环境里。确认驱动兼容后验证：
+
+```bash
 python -c "import paddle; print(paddle.__version__, paddle.device.is_compiled_with_cuda(), paddle.device.cuda.device_count())"
 ```
 
-`paddlepaddle-gpu` 的版本和 CUDA 兼容关系以 PaddlePaddle 官方安装文档为准，仓库不固定
-具体 CUDA 版本。确认输出中 `is_compiled_with_cuda()` 为 `True` 且
-`cuda.device_count()` 大于 0 后，在 `.env.local` 中设置
-`VL2DOC_ENGINE__DEVICE=gpu:0`（多卡时按实际卡号调整）。
+输出版本应为 `3.3.1`、`is_compiled_with_cuda()` 为 `True` 且
+`cuda.device_count()` 大于 0。之后在 `.env.local` 中设置
+`VL2DOC_ENGINE__DEVICE=gpu:0`（多卡时按实际卡号调整）；安装 GPU 版 PaddlePaddle
+本身不会自动切换运行时设备。
 
 ### 本地模型设备与 OCR 后端边界
 
