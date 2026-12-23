@@ -29,6 +29,49 @@ OCR 服务使用 OpenAI 兼容的 VL 识别接口，服务地址、模型名、�
 `.env` 中配置。本项目不会启动、停止或下载 OCR 模型，需要先在 OCR 服务侧
 准备兼容模型。
 
+### Ubuntu NVIDIA GPU
+
+本地 Paddle 模型默认在 CPU 上运行。Ubuntu 上改用 NVIDIA GPU 时，先创建 Python 3.12
+环境并安装依赖，再把 CPU 版 PaddlePaddle 替换为与目标 CUDA/驱动匹配的
+`paddlepaddle-gpu`：
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip uninstall -y paddlepaddle
+python -m pip install paddlepaddle-gpu
+python -c "import paddle; print(paddle.__version__, paddle.device.is_compiled_with_cuda(), paddle.device.cuda.device_count())"
+```
+
+`paddlepaddle-gpu` 的版本和 CUDA 兼容关系以 PaddlePaddle 官方安装文档为准，仓库不固定
+具体 CUDA 版本。确认输出中 `is_compiled_with_cuda()` 为 `True` 且
+`cuda.device_count()` 大于 0 后，在 `.env.local` 中设置
+`VL2DOC_ENGINE__DEVICE=gpu:0`（多卡时按实际卡号调整）。
+
+### 本地模型设备与 OCR 后端边界
+
+`VL2DOC_ENGINE__DEVICE` 控制本地 Paddle 模型使用的设备：
+
+| 配置值 | 行为 |
+|---|---|
+| 留空或未设置（默认） | 使用 CPU，并在每个进程首次解析设备时输出一次提醒；服务每个 worker 各提醒一次 |
+| `cpu` | 明确使用 CPU，不输出提醒 |
+| `gpu:0`（或 `gpu:N`） | 在指定 GPU 上加载本地模型；设备或驱动不可用时预热/初始化失败并报错，不静默回退 CPU |
+
+- 每个 worker 只加载一份 `PP-DocLayoutV4` 版面模型，原生 PDF 路径与 PaddleOCR-VL 管线
+  共用这一份实例；预热失败时服务拒绝启动。
+- 远端 OCR（`vllm-server`、`sglang-server`、`fastdeploy-server`、`mlx-vlm-server`、
+  `llama-cpp-server`）的识别在 `VL2DOC_OCR__SERVER_URL` 指向的服务上执行，不受
+  `VL2DOC_ENGINE__DEVICE` 影响；只有本机的版面检测使用该设备。
+- `VL2DOC_OCR__BACKEND=native` 时 PaddleOCR-VL 也在本地执行，VL 模型同样跟随
+  `VL2DOC_ENGINE__DEVICE`，需要本机有足够的 GPU 显存。
+- macOS 只支持 CPU：不配置设备时默认 CPU 并提醒，显式 `cpu` 无提醒，`gpu:0` 会预热
+  失败；不支持 MPS/Metal。
+- 仓库 `.env` 的默认 OCR 后端是面向 macOS MLX 的 `mlx-vlm-server`。Ubuntu 及非 macOS
+  部署应在 `.env.local` 中改为实际使用的远端后端（如 `vllm-server`、`sglang-server`、
+  `fastdeploy-server`、`llama-cpp-server`）或 `native`，不要沿用 `mlx-vlm-server`。
+
 其他注意事项：
 
 - 如果本机通过代理访问 `127.0.0.1`，请自行配置 `NO_PROXY` / `no_proxy`。
@@ -60,6 +103,7 @@ VL2DOC_OCR__API_KEY=
 
 VL2DOC_ENGINE__USE_DOC_POSTPROCESS=false
 VL2DOC_ENGINE__TABLE_MERGE=true
+VL2DOC_ENGINE__DEVICE=
 ```
 
 `VL2DOC_SERVICE__*`：
@@ -89,6 +133,7 @@ VL2DOC_ENGINE__TABLE_MERGE=true
 |---|---|---|
 | `VL2DOC_ENGINE__USE_DOC_POSTPROCESS` | `false` | 是否启用官方文档级后处理（可能联网下载模型） |
 | `VL2DOC_ENGINE__TABLE_MERGE` | `true` | 是否启用项目跨页表格合并覆盖 |
+| `VL2DOC_ENGINE__DEVICE` | 空 | 本地 Paddle 模型设备；留空默认 CPU 并提醒；GPU 示例 `gpu:0`；不可用时报错不回退 |
 
 配置由 pydantic 校验，端口、上传上限、并发数和布尔值非法时会抛 `ValidationError`。
 系统代理变量 `NO_PROXY`/`no_proxy` 由用户自行配置，不属于项目配置。
@@ -187,9 +232,11 @@ python -m docparser.service
 
 服务只做同步转换：`POST /api/v1/convert` 在本次请求里完成转换并返回字符串，不创建
 任务数据库、队列、历史记录或结果文件。服务启动时会创建进程池；每个 worker 启动时
-预热 PP-DocLayoutV4 版面模型，PaddleOCR-VL 管线在该 worker 第一次 OCR 请求时创建。
-`max_concurrent_requests` 同时控制并发槽位和 worker 数量，默认 2。每个 worker 各占
-一份模型内存，所以不要把并发开得过大。
+预热一份 PP-DocLayoutV4 版面模型，PaddleOCR-VL 管线在该 worker 第一次 OCR 请求时
+创建。原生 PDF 路径与 PaddleOCR-VL 共用该 worker 内的同一份版面模型，多页重组不会
+创建第二份模型或完整管线。`max_concurrent_requests` 同时控制并发槽位和 worker 数量，
+默认 2。每个 worker 各占一份模型；GPU 部署时显存占用随 worker 数增加，显存不足时设为
+`1`。多个 worker 共用 `VL2DOC_ENGINE__DEVICE` 指定的 GPU，项目不做自动多卡分配。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -252,8 +299,10 @@ HTML 必须检查公式渲染，可以额外传 `--formula-required FILE`。`--s
 - 输出是语义流式 HTML/Markdown，不还原页面坐标和原版式。
 - 图片、扫描 PDF 或 OCR 路径需要可用的 VLM/OCR 服务；使用远程服务时，文件内容会
   发送到 `VL2DOC_OCR__SERVER_URL` 配置的服务，请自行确认数据是否需要外发。
-- PP-DocLayoutV4 每个 worker 各加载一份；并发数和内存占用一起增长。服务在模型
-  下载或预热失败时拒绝启动。
+- PP-DocLayoutV4 每个 worker 一份共享实例（原生 PDF 与 PaddleOCR-VL 共用）；worker
+  数增加时内存/显存随 worker 数增长，显存不足时把 `max_concurrent_requests` 设为 `1`。
+  服务在模型下载或预热失败时拒绝启动；显式 `gpu:0` 但设备不可用时同样失败，不会回退
+  CPU。macOS 不支持 MPS/Metal，本地模型只能用 CPU。
 - PDF 原生路径依赖 `paddlex==3.8.0`、`docvortex==0.9.0` 的内部接口，升级后可能
   回退为官方 OCR 或表格后的独立图片；此时应更新适配和测试。
 - `table` 块没有有效原生文字时才会走 VLM 表格识别；独立图片不做 OCR。Word 路径
