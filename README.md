@@ -22,16 +22,15 @@ python -m pip install -r requirements-dev.txt
 
 `requirements.txt` 中的版本按当前验证环境固定。PaddleOCR-VL 使用远程推理时，需要
 `paddlex[ocr,genai-client]`；PDF 原生路径使用 `docvortex==0.9.0` 和
-`numpy>=1.24,<2.4`。如果 DocVortex 不可用，原生 PDF 路径会回退到官方 OCR 路径。
+`numpy>=1.24,<2.4`。如果 DocVortex 不可用，原生 PDF 路径会回退到官方 OCR 路径；
+Office 解析则直接返回明确错误。
 
 OCR 服务使用 OpenAI 兼容的 VL 识别接口，服务地址、模型名、后端和并发参数统一在
 `.env` 中配置。本项目不会启动、停止或下载 OCR 模型，需要先在 OCR 服务侧
 准备兼容模型。
 
-其他可选工具：
+其他注意事项：
 
-- 旧版 Office、ODF、RTF 需要 LibreOffice（`soffice` 或 `libreoffice`）；macOS 上的
-  `doc`、`rtf`、`odt` 还可以用系统 `textutil` 兜底。
 - 如果本机通过代理访问 `127.0.0.1`，请自行配置 `NO_PROXY` / `no_proxy`。
 
 ## 配置
@@ -149,17 +148,17 @@ convert(
 |---|---|---|
 | 图片 | png jpg jpeg webp gif bmp tiff tif | PaddleOCR-VL |
 | PDF | pdf | `pdf_mode` 控制原生路径或 OCR |
-| Word | docx docm dotx | 官方 `doc2md_convert` |
-| 旧版 Word | doc | LibreOffice（macOS 可用 `textutil`）→ docx |
-| Excel | xlsx xlsm xltx xltm | 官方 `doc2md_convert` |
-| 旧版 Excel | xls xlt | LibreOffice → xlsx |
-| PowerPoint | pptx pptm potx | 官方 `doc2md_convert` |
-| 旧版 PowerPoint | ppt | LibreOffice → pptx |
+| Word | docx docm dotx | DocVortex 原生解析 |
+| 旧版 Word | doc | DocVortex 原生解析 |
+| Excel | xlsx xlsm xltx xltm | DocVortex 原生解析 |
+| 旧版 Excel | xls xlt | DocVortex 原生解析 |
+| PowerPoint | pptx pptm potx | DocVortex 原生解析 |
+| 旧版 PowerPoint | ppt | DocVortex 原生解析 |
 | 文本表格 | csv tsv | 转为 Markdown 表格 |
 | 纯文本 | txt text | 按空行分段 |
 | Markdown | md markdown mdx | 原样传递 |
 | HTML | html htm shtml | 清洗后取 body 内的 HTML |
-| 其他办公格式 | rtf odt ods odp | LibreOffice（`doc`/`rtf`/`odt` 可用 `textutil`）→ 现代 Office 格式 |
+| 其他办公格式 | rtf odt ods odp | DocVortex 原生解析 |
 
 服务接口返回的格式列表以 `GET /api/v1/formats` 为准。
 
@@ -259,7 +258,8 @@ HTML 必须检查公式渲染，可以额外传 `--formula-required FILE`。`--s
   回退为官方 OCR 或表格后的独立图片；此时应更新适配和测试。
 - `table` 块没有有效原生文字时才会走 VLM 表格识别；独立图片不做 OCR。Word 路径
   不套用 PDF 的表格图片规则。
-- 旧版 Office/ODF 依赖外部 LibreOffice；没有工具时会返回明确错误。
+- Office/ODF/RTF 由 DocVortex 原生解析；加密文件、Word 95 及更早格式不支持，
+  会返回明确错误。
 - 服务没有任务持久化、取消、进度轮询和结果下载接口。客户端断开后，本次 worker
   转换可能已经完成，但结果不会写入磁盘。
 
@@ -273,9 +273,8 @@ HTML 必须检查公式渲染，可以额外传 `--formula-required FILE`。`--s
 | PaddleOCR | 官方文档识别、表格与 PDF 处理能力 | Apache License 2.0 | <https://github.com/PaddlePaddle/PaddleOCR> |
 | PaddleX | 版面检测、PaddleOCR-VL 管线与版面模型 | Apache License 2.0 | <https://github.com/PaddlePaddle/PaddleX> |
 | PaddlePaddle | 推理运行时 | Apache License 2.0 | <https://github.com/PaddlePaddle/Paddle> |
-| DocVortex 0.9.0 | 原生 PDF 文本、表格几何与表格恢复原语 | MIT | <https://github.com/myhloli/DocVortex> |
+| DocVortex 0.9.0 | 原生 Office/PDF 解析、文本与表格几何恢复 | MIT | <https://github.com/myhloli/DocVortex> |
 | MinerU 3.4.4 | 原生 PDF 思路与跨页表格合并实现改编来源 | MinerU Open Source License（基于 Apache License 2.0，并带附加条款） | <https://github.com/opendatalab/MinerU> |
-| LibreOffice | 旧版 Office / ODF 文件的可选转换工具 | Mozilla Public License 2.0 | <https://www.libreoffice.org/> |
 
 `docparser/postprocess/table_merge.py` 包含改编自 MinerU 3.4.4 和 DocVortex 0.9.0
 的代码，并做了项目内接口和 HTML 处理适配；上游版权及完整许可证文本位于：
@@ -285,6 +284,6 @@ HTML 必须检查公式渲染，可以额外传 `--formula-required FILE`。`--s
 - [licenses/DocVortex-LICENSE.md](licenses/DocVortex-LICENSE.md)
 
 若 MinerU 或 DocVortex 的在线服务标识或商业条款适用于你的部署方式，请按对应许可证
-要求执行。其他 Python 依赖（如 `python-docx`、`openpyxl`、`markdown-it-py`、
+要求执行。其他 Python 依赖（如 `pydantic-settings`、`markdown-it-py`、
 `latex2mathml`、`Pillow`、`pypdfium2`、`BeautifulSoup`、`FastAPI` 等）的许可证
 信息以各自发行包为准。
