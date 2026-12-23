@@ -217,8 +217,9 @@ convert(
 - **表格**：PDF 跨页表格默认使用项目内的规则合并；Word 相邻拆分表也会按同一套规则
   合并。可以在 `.env` 中将 `VL2DOC_ENGINE__TABLE_MERGE=false` 关闭 PDF
   表格合并覆盖。
-- **印章**：OCR 路径默认隐藏 `seal` 图片；`extract_seals=True` 时保留。PP-DocLayoutV4
-  标签集中没有 `seal`，所以 PDF 原生路径不会自动隐藏印章。
+- **印章**：OCR 路径默认隐藏 `seal` 图片；`extract_seals=True` 时保留。PDF 原生路径
+  遇到版面模型输出的 `seal`/`header_image`/`footer_image` 时按图片块处理，不从框内
+  重复抽取表格文字；`seal` 同样受 `extract_seals` 控制，默认隐藏、`True` 时保留。
 
 ## FastAPI 同步服务
 
