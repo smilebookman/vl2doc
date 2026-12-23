@@ -24,12 +24,19 @@ import requests
 from docparser.postprocess.table_merge import merge_tables_across_pages
 
 from .config import load_project_config
+from .runtime import DEVICE_ENV_VAR, resolve_device
 
 logger = logging.getLogger(__name__)
 
 _SEAL_PATH_MARKER = "img_in_seal_box"
 _VL_PIPELINE_MODULE = "paddlex.inference.pipelines.paddleocr_vl.pipeline"
 _ORIGINAL_TABLE_MERGE_ATTR = "_vl2doc_original_merge_tables_across_pages"
+_RESTRUCTURE_PIPELINE_NAMES = {
+    "v1": "PaddleOCR-VL",
+    "v1.5": "PaddleOCR-VL-1.5",
+    "v1.6": "PaddleOCR-VL-1.6",
+    "v1.8": "PaddleOCR-VL-1.8",
+}
 
 
 @dataclass(frozen=True)
@@ -227,6 +234,8 @@ def _create_pipeline(
     api_model_name: str,
     backend: str,
     *,
+    device: str,
+    layout_model: Any,
     max_concurrency: int | None = None,
     api_key: str | None = None,
     table_merge: bool = True,
@@ -246,12 +255,79 @@ def _create_pipeline(
         "vl_rec_backend": backend,
         "vl_rec_server_url": server_url,
         "vl_rec_api_model_name": api_model_name,
+        "device": device,
+        "use_layout_detection": False,
     }
     if max_concurrency is not None:
         options["vl_rec_max_concurrency"] = max_concurrency
     if api_key:
         options["vl_rec_api_key"] = api_key
-    return PaddleOCRVL(**options)
+    pipeline = PaddleOCRVL(**options)
+    _bind_shared_layout_model(pipeline, layout_model)
+    return pipeline
+
+
+def _pipeline_config_name(pipeline_version: str) -> str:
+    """把配置的管线版本映射为官方 pipeline config 名称。"""
+    name = _RESTRUCTURE_PIPELINE_NAMES.get(pipeline_version)
+    if name is None:
+        supported = "、".join(sorted(_RESTRUCTURE_PIPELINE_NAMES))
+        raise ValueError(
+            f"不支持的 PaddleOCR-VL 管线版本: {pipeline_version!r}（可选: {supported}）"
+        )
+    return name
+
+
+def _create_restructure_pipeline(pipeline_version: str) -> Any:
+    """创建不含预测器的无模型 PaddleOCR-VL 多页重组管线。"""
+    from paddlex.inference import load_pipeline_config
+    from paddlex.inference.pipelines.paddleocr_vl.pipeline import _PaddleOCRVLPipeline
+
+    config = load_pipeline_config(_pipeline_config_name(pipeline_version))
+    return _PaddleOCRVLPipeline(config, initial_predictor=False)
+
+
+def _layout_model_targets(paddlex_pipeline: Any) -> list[Any]:
+    """解析实际执行预测的管线目标（解包 AutoParallel 外层包装器）。"""
+    targets: list[Any] = []
+    if getattr(paddlex_pipeline, "_multi_device_inference", False):
+        targets.extend(getattr(paddlex_pipeline, "_pipelines", ()) or ())
+    inner = getattr(paddlex_pipeline, "_pipeline", None)
+    if inner is not None:
+        targets.append(inner)
+    if not targets:
+        targets = [paddlex_pipeline]
+    return targets
+
+
+def _bind_shared_layout_model(pipeline: Any, layout_model: Any) -> None:
+    """把已预热的共享版面模型绑定到 PaddleOCR-VL 管线并启用布局检测。
+
+    ``pdf_native.warm_up_layout_model()`` 返回 PaddleOCR ``LayoutDetection`` wrapper，
+    而 PaddleX 管线要求可调用且带 ``batch_sampler`` 的底层 predictor，因此这里解包
+    ``paddlex_predictor``；测试替身没有该属性时回退到对象本身。
+    ``paddlex_pipeline`` 可能是 AutoParallel 外层包装器，真正执行预测的是内部
+    ``_pipeline``（多设备模式下为 ``_pipelines`` 中的每个管线），需要逐个绑定。
+    PaddleOCR-VL wrapper 的私有 ``_params`` 同步仅在此处适配，避免其余代码依赖该私有接口。
+    """
+    predictor = getattr(layout_model, "paddlex_predictor", layout_model)
+    paddlex_pipeline = pipeline.paddlex_pipeline
+    targets = _layout_model_targets(paddlex_pipeline)
+    for target in targets:
+        target.layout_det_model = predictor
+        target.use_layout_detection = True
+    # 外层也同步，兼容直接读取外层属性的代码与旧测试
+    if paddlex_pipeline not in targets:
+        paddlex_pipeline.layout_det_model = predictor
+        paddlex_pipeline.use_layout_detection = True
+    params = getattr(pipeline, "_params", None)
+    if isinstance(params, dict):
+        params["use_layout_detection"] = True
+    elif params is not None:
+        try:
+            params.use_layout_detection = True
+        except (AttributeError, TypeError):
+            logger.debug("无法同步 PaddleOCR-VL wrapper 的 use_layout_detection 参数")
 
 
 class Engine:
@@ -269,6 +345,7 @@ class Engine:
         self._use_doc_postprocess = project.engine.use_doc_postprocess
         self._table_merge = project.engine.table_merge
         self._pipeline: Any = None
+        self._restructure_pipeline: Any = None
         self._lock = threading.RLock()
 
     def _resolve_target(self) -> str:
@@ -282,6 +359,20 @@ class Engine:
         """按需初始化管线（模型名缺省时自动发现）。调用方需持有锁；失败统一抛 RuntimeError。"""
         if self._pipeline is not None:
             return self._pipeline
+        device: str | None = None
+        try:
+            from .converters import pdf_native
+
+            device = resolve_device()
+            layout_model = pdf_native.warm_up_layout_model()
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(
+                "无法初始化 PaddleOCR-VL 管线"
+                f"（服务 {self._server_url}，后端 {self._backend}，"
+                f"设备 {device or '未知'}，配置 {DEVICE_ENV_VAR}）: {exc}"
+            ) from exc
         try:
             model_name = self._resolve_target()
         except ValueError:
@@ -293,16 +384,19 @@ class Engine:
             ) from exc
         try:
             logger.info(
-                "初始化 PaddleOCR-VL 管线（服务 %s，模型 %s，并发 %s）",
+                "初始化 PaddleOCR-VL 管线（服务 %s，模型 %s，并发 %s，设备 %s）",
                 self._server_url,
                 model_name,
                 self._max_concurrency,
+                device,
             )
             self._pipeline = _create_pipeline(
                 self._pipeline_version,
                 self._server_url,
                 model_name,
                 self._backend,
+                device=device,
+                layout_model=layout_model,
                 max_concurrency=self._max_concurrency,
                 api_key=self._api_key,
                 table_merge=self._table_merge,
@@ -310,16 +404,35 @@ class Engine:
         except Exception as exc:
             raise RuntimeError(
                 "无法初始化 PaddleOCR-VL 管线"
-                f"（服务 {self._server_url}，后端 {self._backend}）: {exc}"
+                f"（服务 {self._server_url}，后端 {self._backend}，"
+                f"设备 {device}，配置 {DEVICE_ENV_VAR}）: {exc}"
             ) from exc
         return self._pipeline
+
+    def _ensure_restructure_pipeline(self) -> Any:
+        """创建无模型多页重组管线。调用方需持有锁；失败统一抛 RuntimeError。"""
+        if self._restructure_pipeline is not None:
+            return self._restructure_pipeline
+        try:
+            logger.info(
+                "初始化无模型 PaddleOCR-VL 多页重组管线（配置版本 %s）",
+                self._pipeline_version,
+            )
+            # 与 _create_pipeline 一致：无模型路径也先安装项目跨页表格合并覆盖。
+            _install_table_merge_override(self._table_merge)
+            self._restructure_pipeline = _create_restructure_pipeline(self._pipeline_version)
+        except Exception as exc:
+            raise RuntimeError(
+                f"无法初始化 PaddleOCR-VL 多页重组管线（配置版本 {self._pipeline_version}）: {exc}"
+            ) from exc
+        return self._restructure_pipeline
 
     def recognize(self, path: str | Path) -> list[Any]:
         """对图片或 PDF 执行官方管线识别，返回逐页官方结果对象。"""
         with self._lock:
             pipeline = self._ensure_pipeline()
             try:
-                return list(pipeline.predict(str(path)))
+                return list(pipeline.predict(str(path), use_layout_detection=True))
             except Exception as exc:
                 raise RuntimeError(
                     f"PaddleOCR-VL 推理失败（服务 {self._server_url}）: {exc}"
@@ -358,9 +471,13 @@ class Engine:
     def restructure(self, pages: Sequence[Any]) -> list[Any]:
         """官方多页重组：跨页表合并、标题分级、多页拼接。"""
         with self._lock:
-            pipeline = self._ensure_pipeline()
+            pipeline = (
+                self._pipeline.paddlex_pipeline
+                if self._pipeline is not None
+                else self._ensure_restructure_pipeline()
+            )
             try:
-                restructured = pipeline.paddlex_pipeline.restructure_pages(
+                restructured = pipeline.restructure_pages(
                     list(pages),
                     merge_tables=True,
                     relevel_titles=True,
@@ -373,7 +490,7 @@ class Engine:
                     raise RuntimeError(f"PaddleOCR-VL 多页重组失败: {exc}") from exc
                 logger.warning("跨页表格合并覆盖执行失败，回退官方合并重试一次: %s", exc)
                 try:
-                    restructured = pipeline.paddlex_pipeline.restructure_pages(
+                    restructured = pipeline.restructure_pages(
                         list(pages),
                         merge_tables=True,
                         relevel_titles=True,

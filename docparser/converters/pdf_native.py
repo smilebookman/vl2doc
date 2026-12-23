@@ -54,6 +54,7 @@ from ..output.markdown import (
     MarkdownResult,
     ProgressCallback,
 )
+from ..runtime import DEVICE_ENV_VAR, ensure_device_available, resolve_device
 
 logger = logging.getLogger(__name__)
 
@@ -165,7 +166,17 @@ def warm_up_layout_model() -> Any:
         if model is None:
             from paddleocr import LayoutDetection
 
-            model = LayoutDetection(model_name=_LAYOUT_MODEL_NAME)
+            device = resolve_device()
+            try:
+                ensure_device_available(device)
+                model = LayoutDetection(
+                    model_name=_LAYOUT_MODEL_NAME,
+                    device=device,
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"加载 PP-DocLayoutV4 失败（device={device}，配置 {DEVICE_ENV_VAR}）: {exc}"
+                ) from exc
             _LAYOUT_MODEL = model
     return model
 

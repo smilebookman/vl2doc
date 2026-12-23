@@ -37,12 +37,13 @@ class OcrConfig(BaseModel):
 
 
 class EngineConfig(BaseModel):
-    """OCR 管线的后处理与表格合并开关。"""
+    """OCR 管线的后处理、表格合并与本地设备配置。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     use_doc_postprocess: bool = False
     table_merge: bool = True
+    device: str | None = None
 
 
 class ProjectConfig(BaseSettings):
