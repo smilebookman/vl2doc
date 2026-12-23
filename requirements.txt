@@ -1,0 +1,21 @@
+# 运行时依赖（版本按当前验证环境固定；Python 3.12）
+paddleocr==3.8.0
+paddlex[ocr,genai-client]==3.8.0
+paddlepaddle==3.3.1
+docvortex==0.9.0
+numpy>=1.24,<2.4
+pydantic-settings==2.16.4
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+lxml==6.2.1
+markdown-it-py==4.4.0
+mdit-py-plugins==0.8.0
+latex2mathml==3.81.1
+Pillow==13.0.0
+pypdfium2==5.15.2
+beautifulsoup4==4.15.0
+requests==2.34.2
+fastapi==0.168.4
+uvicorn==0.58.0
+python-multipart==0.0.37

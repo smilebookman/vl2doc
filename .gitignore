@@ -1,0 +1,50 @@
+# IDE / OS
+.idea/
+.DS_Store
+*.iml
+*.swp
+*.swo
+*~
+
+# 本地密钥与环境配置，禁止提交真实连接信息
+.env.local
+
+# Python 虚拟环境
+.venv/
+venv/
+env/
+ENV/
+
+# Python 构建产物
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+__pycache__/
+
+# Python 工具缓存、测试与覆盖率产物
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# 本地工具与参考资料
+.codegraph/
+.superpowers/
+.claude/
+开发资料/
+docs/
+
+# 端到端验证产物不提交；测试代码、fixture 与中性基线正常入库
+tests/
+*.log
+*.tmp

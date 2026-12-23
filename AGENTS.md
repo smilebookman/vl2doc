@@ -1,0 +1,46 @@
+# 项目约定
+
+本文件记录本项目的开发与协作约定，后续约定按序号逐条追加。
+
+## 第一条：AGENTS.md 必须使用中文
+
+本项目的 `AGENTS.md` 文件必须使用中文进行描述：
+
+- 文件正文（标题、说明、列表、表格等）全部使用中文；
+- 后续对本文件的任何新增、修改和补充，同样保持中文描述；
+- 代码标识符、命令、路径、专有名词等可保留原文，不作强行翻译。
+
+## 第二条：工作中同步更新 AGENTS.md
+
+开发过程中要及时把新的约定、重要决定与变更同步写入本文件：
+
+- 每次产生新的协作约定、技术决定或流程变更，都在本文件中按序号追加或更新对应条目；
+
+## 第三条：OCR 服务与解析路径
+
+- OCR 服务由用户自行管理和提供 OpenAI 兼容接口；库、验证脚本与服务都不自动启动或停止模型服务，由用户自行管理资源。远端 OCR 会接收待识别文件内容，README 需保留隐私提示。
+- 库入口 `convert` 增加 `pdf_mode="auto|native|ocr"`（默认 `auto`）；有文本层的非扫描 PDF 优先走混合原生快速路径，不可用页或异常回退官方 OCR。
+- HTML 输出中的 LaTeX 公式使用 MathML 渲染（`latex2mathml`）；Markdown 输出保留原始 `$...$` / `$$...$$`。
+- 跨页表格合并使用 `docparser/postprocess/table_merge.py` 的规则（参考 MinerU/DocVortex）；PDF 与 Word 复用同一套规则；默认不启用 LLM cell-merge。
+- PDF 跨页表格合并对齐 DocVortex 官方判定：按 caption/footnote、宽度容差和行列结构判断，不因续表首行“像表头”而拒绝；只有 Word 相邻表路径保留严格的表头一致性保护。
+- PDF 原生路径按 MinerU high 风格实现：PP-DocLayoutV4 全页版面 + DocVortex 0.9.0 原生 PDF 文本/表格恢复 + 1234 VLM 公式/复杂表兜底；DocVortex 只使用 PDF 原语，不使用其完整 `PdfModel`/渲染 worker；环境固定 `numpy<2.4` 以保持 PaddleX 兼容。
+- FastAPI 同步转换服务位于 `docparser/service/`，无状态、纯同步实现，接口前缀 `/api/v1`；同步入口 `POST /api/v1/convert` 直接返回原始 HTML/Markdown 字符串，不创建任务数据库、任务队列、TTL 或结果文件；转换由服务侧固定数量的独立 worker 进程池执行（默认 `max_concurrent_requests=2`，每个 worker 独立持有版面模型与 PaddleOCR-VL 管线，父进程不预热）；`VL2DOC_SERVICE__API_KEY` 鉴权仅作用于 `/api/v1/*`，`/`、`/healthz`、`/readyz` 保持开放。
+- 根目录 `.env` 是库、服务和验证脚本共用的默认配置，`.env.local` 是本机覆盖文件且被 `.gitignore` 忽略；配置由 `pydantic-settings` 加载，优先级为初始化参数 > 系统环境变量 > `.env.local` > `.env` > 模型默认值。变量使用 `VL2DOC_` 前缀和 `__` 分组，例如 `VL2DOC_SERVICE__HOST`、`VL2DOC_OCR__SERVER_URL`、`VL2DOC_ENGINE__TABLE_MERGE`；字段由 pydantic 模型校验，不写自定义 TOML/.env 解析器。FastAPI 的 `/` 提供同源静态上传前端（`docparser/service/static/index.html`），只上传并预览 HTML（写入沙箱 iframe 的 `srcdoc`），不提供下载按钮、不使用 Blob/object URL/`download` 属性、不轮询任务接口。
+- PDF 原生路径的版面模型预热约定：`docparser.converters.pdf_native.warm_up_layout_model()` 负责加载并常驻 PP-DocLayoutV4，`is_layout_model_loaded()` 仅用于测试/调试查询；FastAPI 服务在启动阶段为每个 worker 子进程各自预热版面模型，预热失败拒绝启动；PaddleOCR-VL 管线在各 worker 首次 OCR 请求时创建；父进程不加载版面模型，`/readyz` 以 worker 池就绪状态与 OCR 服务发现（包含 API Key）为准。PP-DocLayoutV4 无 `seal` 标签，PDF 原生路径不自动隐藏印章（OCR 路径保持 `extract_seals` 行为）。
+- 运行时数据与验证产物约定：同步服务不创建 `var/`、`uploads/`、`results/`、`jobs.db` 等任务运行目录或文件（已有历史目录保留、不自动删除）；端到端报告 `tests/validation_reports/` 不提交到版本库；仓库不附带真实样例基线，`tests/run_validation.py --save-baseline` 只用于本地或公开合成样本，覆盖已有基线需显式传 `--overwrite-baseline`。
+- 上述约定涉及的默认值、接口与配置变更，实施时同步更新 README、设计规格与验证脚本。
+
+## 第四条：纯同步无状态服务与前端约定
+
+- 服务只保留同步转换入口 `POST /api/v1/convert`（`output_format=html|md`，直接返回原始 HTML/Markdown 字符串）以及 `/`、`/healthz`、`/readyz`、`/api/v1/formats`；不提供任务提交、任务状态、进度轮询、取消、删除、历史或结果下载接口。
+- 服务不落盘保存上传文件与转换结果，不创建 SQLite、任务队列、后台任务 worker 线程、TTL 或任何结果附件；请求期间在内存中保存上传字节与结果字符串，响应结束后释放。请求在转换完成后一次性返回，客户端断开或超时不会产生后台任务。同步转换使用的独立 worker 进程池不保存任务状态或结果。
+- `max_concurrent_requests` 只限制同时进行的同步转换数量，超出的请求等待空槽，不建立持久队列，也不写任务记录；进程池大小等于该值，每个 worker 使用自己的版面模型与 PaddleOCR-VL 管线执行 `docparser.convert`，不共享引擎串行锁。
+- 前端 `docparser/service/static/index.html` 只做上传与 HTML 预览，不生成任何下载附件；页面不包含 HTML/Markdown 下载按钮、Blob/object URL、`download` 属性和 `/api/v1/jobs` 轮询逻辑。
+- 接口错误约定：401 鉴权失败、400 空上传或输入非法、413 超过上传上限、415 不支持格式、422 参数非法、503 OCR 服务或运行环境不可用、500 其他服务端异常；响应不返回堆栈，不返回 `job_id`、文件路径或下载附件头。
+- 服务启动的 lifespan 只做转换 worker 进程池启动/预热（每个 worker 调用 `warm_up_layout_model()`，预热失败拒绝启动），不初始化数据库、不创建任务目录、不启动维护线程；`/readyz` 检查 worker 池就绪状态与 OCR 服务（发现请求使用 `VL2DOC_OCR__API_KEY`）。
+
+## 第五条：worker 进程池与表格/图片规则
+
+- 默认 `max_concurrent_requests=2`；服务创建同等数量的 `spawn` 独立转换 worker 进程，每个 worker 独立持有版面模型和 PaddleOCR-VL 管线（OCR 管线在首次 OCR 请求时创建），父进程不加载模型；常驻内存与启动预热时间随并发数增加，设为 `1` 时退化为单 worker。进程池未就绪或损坏时 `/readyz` 与转换请求返回 503，直到服务重启。
+- PDF 原生路径只有 `table` 块在原生恢复失败、HTML 无效或所有 `<td>`/`<th>` 去掉空白后无有效文字时，才强制走 VLM 表格识别兜底；独立 `image`/`chart` 块保留图片、不做 OCR；不修改 Word 路径。
+- 表格内图片按 DocVortex `NativeTableResult.cells` 的单元格几何插回对应 `<td>`，并加入 `imgs_in_doc` 随 HTML 内联为 data URI，不再追加重复的独立图片块；单元格几何不可用、映射失败或 `table` 走 VLM 兜底时保留原独立图片块，不丢图。
