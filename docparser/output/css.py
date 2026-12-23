@@ -13,6 +13,7 @@ body{margin:0;background:#e9e9e9;color:#111;}
 .doc img{max-width:100%;height:auto;}
 .doc table{border-collapse:collapse;margin:12px 0;width:100%;font-size:14px;line-height:1.5;}
 .doc td,.doc th{border:1px solid #555;padding:4px 7px;vertical-align:middle;word-break:break-word;overflow-wrap:anywhere;}
+.doc td:empty::after,.doc th:empty::after{content:"\\00a0";}
 .doc th{background:#f2f2f2;font-weight:600;}
 .doc pre{background:#fafafa;border:1px solid #e2e2e2;border-radius:4px;padding:14px;overflow-x:auto;line-height:1.6;}
 .doc code{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;font-size:13px;}
