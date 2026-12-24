@@ -28,6 +28,7 @@ from .output.markdown import (
     inline_images,
     strip_images,
 )
+from .output.tables import clean_markdown_tables
 
 logger = logging.getLogger(__name__)
 
@@ -359,6 +360,7 @@ def _render_outputs(
         markdown = strip_images(result.markdown)
     title = result.title or _title_from_filename(filename) or "文档"
     html = render_html_document(markdown_to_html(markdown), title=title)
+    markdown = clean_markdown_tables(markdown)
     return OutputBundle(
         html=html,
         markdown=markdown,
