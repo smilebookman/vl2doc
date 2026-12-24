@@ -33,10 +33,6 @@ python -m pip install -r requirements-gpu-cu129.txt
 环境只能安装一个；不要在已有 CPU 环境里直接叠加 GPU 包。当前只拆分实际使用过的
 `cu129`；其他 CUDA 版本请按 PaddlePaddle 官方说明调整 wheel 源。
 
-注意：PaddleOCR/PaddleX 3.8 需要 PaddlePaddle 3.x 的接口；不要安装旧的
-`paddlepaddle-gpu==2.6.2`，它缺少 `AnalysisConfig.set_optimization_level`，会导致
-PP-DocLayoutV4 预热失败。
-
 开发、测试和代码检查：
 
 ```bash
@@ -164,12 +160,15 @@ convert(
     max_pages=None,         # 仅 PDF；正整数表示只处理前 N 页
     extract_seals=False,    # 仅图片/PDF 的 OCR 路径；True 时保留印章图片
     pdf_mode="auto",        # 仅 PDF："auto"、"native" 或 "ocr"
+    keep_images=True,       # 是否在最终 HTML/Markdown 中保留图片
 ) -> str
 ```
 
 - `file_data`：`bytes`、`bytearray`、`memoryview` 或二进制文件对象。
 - `file_name`：可选的原文件名，用于扩展名判断；魔数能判断的格式可以省略。
-- 返回的 HTML/Markdown 是自包含字符串，图片以内联 data URI 输出。
+- `keep_images=False`：不输出任何图片引用或图片资源，只保留文字、表格和公式内容；
+  默认 `True` 保持图片内联输出。
+- 返回的 HTML/Markdown 是自包含字符串，`keep_images=True` 时图片以内联 data URI 输出。
 - 空输入、不支持格式、非法参数、损坏文件或缺转换工具会抛出 `ValueError`；
   类型不对抛出 `TypeError`；OCR 服务不可用或推理失败抛出 `RuntimeError`。
 
@@ -224,10 +223,15 @@ Word（`doc`/`docx`/`docm`/`dotx`/`rtf`/`odt`）中的内嵌图片会额外使�
   事件属性、危险标签和不安全 URL。
 - **公式**：HTML 中的 LaTeX 公式会转成 MathML；非法或不适合当公式的 `$...$` 保留
   为文本。Markdown 保留原始公式定界符。
-- **图片**：转为 data URI 内联，不依赖外部文件。
+- **图片**：默认转为 data URI 内联，不依赖外部文件；请求参数
+  `keep_images=False` 时移除最终 Markdown/HTML 中的图片引用和资源，文字、表格、公式
+  识别结果不变。
 - **表格**：PDF 跨页表格默认使用项目内的规则合并；Word 相邻拆分表也会按同一套规则
   合并。可以在 `.env` 中将 `VL2DOC_ENGINE__TABLE_MERGE=false` 关闭 PDF
-  表格合并覆盖。
+  表格合并覆盖。最终 Markdown 输出中的 HTML 表格会精简为基本结构标签，移除
+  `style`、`border`、`class`、`width` 等布局属性，只保留 `table`/`thead`/`tbody`/
+  `tfoot`/`tr`/`th`/`td` 结构以及 `colspan`/`rowspan`；其余标签只保留其文本内容
+  （`<br>` 转为空格，脚本和样式标签整体移除）。HTML 输出不受此精简影响。
 - **印章**：OCR 路径默认隐藏 `seal` 图片；`extract_seals=True` 时保留。PDF 原生路径
   遇到版面模型输出的 `seal`/`header_image`/`footer_image` 时按图片块处理，不从框内
   重复抽取表格文字；`seal` 同样受 `extract_seals` 控制，默认隐藏、`True` 时保留。
@@ -279,7 +283,8 @@ glog 的 `TransDataType`、`No ccache found` 等第三方噪声默认隐藏；�
 `POST /api/v1/convert` 使用 `multipart/form-data`：
 
 - 查询参数 `output_format`：`html`（默认）或 `md`。
-- 表单字段 `file`（必填）、`pdf_mode`、`max_pages`、`extract_seals`。
+- 表单字段 `file`（必填）、`pdf_mode`、`max_pages`、`extract_seals`、`keep_images`
+  （默认 `true`）。
 - 上传大小按 `max_upload_mb`（MiB）限制，超过返回 413。
 - 返回 `text/html; charset=utf-8` 或 `text/markdown; charset=utf-8`，不返回任务 id、
   文件路径或下载附件头。
@@ -291,6 +296,9 @@ curl -sS -o result.html \
 
 curl -sS -F "file=@sample.pdf" -F "pdf_mode=auto" -F "max_pages=5" \
   "http://127.0.0.1:8000/api/v1/convert?output_format=md"
+
+curl -sS -F "file=@sample.pdf" -F "keep_images=false" \
+  "http://127.0.0.1:8000/api/v1/convert?output_format=html"
 ```
 
 在 `.env` 中配置非空 `VL2DOC_SERVICE__API_KEY` 后，`/api/v1/*` 需要 `Authorization: Bearer <key>`
