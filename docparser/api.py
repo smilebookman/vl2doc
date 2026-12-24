@@ -26,6 +26,7 @@ from .output.markdown import (
     MarkdownResult,
     ProgressCallback,
     inline_images,
+    strip_images,
 )
 
 logger = logging.getLogger(__name__)
@@ -332,12 +333,15 @@ def _render_outputs(
     max_pages: int | None = None,
     extract_seals: bool = False,
     pdf_mode: str = "auto",
+    keep_images: bool = True,
     progress_cb: ProgressCallback | None = None,
     cancel_check: CancelCheck | None = None,
     chunk_pages: int = 16,
 ) -> OutputBundle:
     """调用一次 ``_process``，同时渲染 HTML 与 Markdown 并返回元数据。"""
     _validate_pdf_mode(pdf_mode)
+    if not isinstance(keep_images, bool):
+        raise ValueError("keep_images 必须为 bool")
     filename = _resolve_filename(file_data, file_name)
     result = _process(
         file_data,
@@ -349,7 +353,10 @@ def _render_outputs(
         cancel_check=cancel_check,
         chunk_pages=chunk_pages,
     )
-    markdown = inline_images(result.markdown, result.images)
+    if keep_images:
+        markdown = inline_images(result.markdown, result.images)
+    else:
+        markdown = strip_images(result.markdown)
     title = result.title or _title_from_filename(filename) or "文档"
     html = render_html_document(markdown_to_html(markdown), title=title)
     return OutputBundle(
@@ -369,6 +376,7 @@ def convert(
     max_pages: int | None = None,
     extract_seals: bool = False,
     pdf_mode: str = "auto",
+    keep_images: bool = True,
 ) -> str:
     """把文件二进制流转换为 HTML（默认）或 Markdown 字符串。
 
@@ -383,6 +391,8 @@ def convert(
         图片块（含其 Markdown/HTML 引用），True 时保留（仅图片/PDF 的 OCR 路径生效）。
     pdf_mode : 仅 PDF 生效；"auto"（默认）按文本层判型在原生快速路径与官方 OCR 间
         路由并回退，"native" 走原生快速路径，"ocr" 强制官方 OCR。
+    keep_images : 是否在最终 HTML/Markdown 中保留图片；默认 True。False 时移除
+        所有图片引用（不影响文字、表格和公式识别）。
 
     返回自包含的 HTML 文档或 Markdown 字符串（图片以 data URI 内嵌）。
 
@@ -398,11 +408,14 @@ def convert(
     if output_format not in ("html", "md"):
         raise ValueError(f"output_format 仅支持 'html' 或 'md'，收到 {output_format!r}")
     _validate_pdf_mode(pdf_mode)
+    if not isinstance(keep_images, bool):
+        raise ValueError("keep_images 必须为 bool")
     bundle = _render_outputs(
         file_data,
         file_name,
         max_pages=max_pages,
         extract_seals=extract_seals,
         pdf_mode=pdf_mode,
+        keep_images=keep_images,
     )
     return bundle.markdown if output_format == "md" else bundle.html

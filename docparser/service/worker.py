@@ -108,6 +108,7 @@ def convert_worker(
     max_pages: int | None,
     extract_seals: bool,
     pdf_mode: str,
+    keep_images: bool = True,
 ) -> str:
     """在 worker 子进程内执行一次同步转换并返回结果字符串。"""
     _ensure_worker_logging()
@@ -123,6 +124,7 @@ def convert_worker(
             max_pages=max_pages,
             extract_seals=extract_seals,
             pdf_mode=pdf_mode,
+            keep_images=keep_images,
             progress_cb=progress,
         )
     finally:

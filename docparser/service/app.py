@@ -203,6 +203,7 @@ def create_app() -> FastAPI:
         pdf_mode: Annotated[Literal["auto", "native", "ocr"], Form()] = "auto",
         max_pages: Annotated[int | None, Form()] = None,
         extract_seals: Annotated[bool, Form()] = False,
+        keep_images: Annotated[bool, Form()] = True,
         output_format: Annotated[Literal["html", "md"], Query()] = "html",
     ) -> Response:
         """读取上传到内存并同步转换，直接返回 HTML/Markdown 字符串。"""
@@ -250,6 +251,7 @@ def create_app() -> FastAPI:
                     max_pages=max_pages,
                     extract_seals=extract_seals,
                     pdf_mode=pdf_mode,
+                    keep_images=keep_images,
                 )
                 content = await asyncio.wrap_future(future)
             except BrokenProcessPool as exc:

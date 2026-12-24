@@ -56,6 +56,7 @@ class ConversionPool:
         max_pages: int | None,
         extract_seals: bool,
         pdf_mode: str,
+        keep_images: bool = True,
     ) -> Future[str]:
         """提交一次转换任务；池未就绪时抛出 ``RuntimeError``。"""
         executor = self._executor
@@ -69,6 +70,7 @@ class ConversionPool:
             max_pages=max_pages,
             extract_seals=extract_seals,
             pdf_mode=pdf_mode,
+            keep_images=keep_images,
         )
 
     def mark_failed(self) -> None:

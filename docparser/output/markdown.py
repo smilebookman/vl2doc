@@ -27,6 +27,12 @@ _HTML_IMG_SRC_RE = re.compile(
     r"""(?P<pre><img\b[^>]*?\bsrc=)(?P<q>["'])(?P<path>[^"']+)(?P=q)""",
     re.IGNORECASE,
 )
+_HTML_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_DOCVORTEX_IMAGE_DETAILS_RE = re.compile(
+    r"<details>\s*<summary>\s*image content\s*</summary>.*?</details>",
+    re.IGNORECASE | re.DOTALL,
+)
+_EMPTY_IMAGE_DIV_RE = re.compile(r"<div\b[^>]*>\s*</div>", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass
@@ -93,3 +99,13 @@ def inline_images(markdown: str, images: Mapping[str, bytes]) -> str:
 
     text = _HTML_IMG_SRC_RE.sub(replace_html, markdown)
     return _MD_IMAGE_RE.sub(replace_md, text)
+
+
+def strip_images(markdown: str) -> str:
+    """移除 Markdown/HTML 图片引用及 DocVortex 图片详情块。"""
+    if not markdown:
+        return markdown
+    text = _HTML_IMG_TAG_RE.sub("", markdown)
+    text = _MD_IMAGE_RE.sub("", text)
+    text = _DOCVORTEX_IMAGE_DETAILS_RE.sub("", text)
+    return _EMPTY_IMAGE_DIV_RE.sub("", text)
